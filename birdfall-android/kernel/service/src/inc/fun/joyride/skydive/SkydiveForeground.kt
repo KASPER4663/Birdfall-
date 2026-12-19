@@ -97,6 +97,12 @@ class SkydiveForeground : android.app.Service() {
     }
 
     fun connected(voice: Boolean) {
+        // Gemini connects from the peer's IO coroutine. Overlay and Activity
+        // updates must run on Android's main thread.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { connected(voice) }
+            return
+        }
         if (active !== this) return
         main.removeCallbacks(deadline)
         controls?.connected(voice)
