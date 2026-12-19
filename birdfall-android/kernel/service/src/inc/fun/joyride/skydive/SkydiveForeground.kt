@@ -57,30 +57,39 @@ class SkydiveForeground : android.app.Service() {
         val task = intent?.getStringExtra("task")
         val access = SkydiveWindows.instance
         if (access == null || task == null || projection == null) { stopSelf(); return START_NOT_STICKY }
-        ax = access
-        ax.dismissEndAlert()
-        val manager = getSystemService(NotificationManager::class.java)!!
-        manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
-        val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
-            .setContentTitle(getString(R.string.session_active)).setContentText("Tap to stop sharing and control")
-            .setContentIntent(stop).setOngoing(true).build()
-        val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio)
-        current.value = this
-        registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         try {
-            screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
-            controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
-            gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
-            MainActivity.update(getString(R.string.connecting))
-            StartWidget.refresh(this)
-            check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
-            peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
-            main.postDelayed(deadline, handshake.toLong())
-            main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
-                transport.getLong("skydiveCallMs"))
-        } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
+            ax = access
+            ax.dismissEndAlert()
+            val manager = getSystemService(NotificationManager::class.java)!!
+            manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
+            val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+            val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
+                .setContentTitle(getString(R.string.session_active)).setContentText("Tap to stop sharing and control")
+                .setContentIntent(stop).setOngoing(true).build()
+            val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+            startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio)
+            current.value = this
+            registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
+            try {
+                screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
+                controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
+                gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
+                MainActivity.update(getString(R.string.connecting))
+                StartWidget.refresh(this)
+                check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
+                peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
+                main.postDelayed(deadline, handshake.toLong())
+                main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
+                    transport.getLong("skydiveCallMs"))
+            } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
+        } catch (error: Throwable) {
+            Log.e("Birdfall", "Foreground screen-sharing service failed to start", error)
+            if (active === this) end("Could not start screen sharing: ${error.javaClass.simpleName}")
+            else {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
+        }
         return START_NOT_STICKY
     }
 
