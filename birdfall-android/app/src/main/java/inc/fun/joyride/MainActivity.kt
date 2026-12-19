@@ -97,7 +97,6 @@ class MainActivity : ComponentActivity() {
             live -> Page.HOME
             saved != null -> saved
             !setup.getBoolean("welcomed", false) -> Page.WELCOME
-            !login.signedIn -> Page.SIGN_IN
             !setup.getBoolean("finished", false) -> Page.ACCESS
             else -> Page.HOME
         })
@@ -192,7 +191,7 @@ class MainActivity : ComponentActivity() {
         if (page == Page.ACCESS && (accessStep != AccessStep.INTRO || pendingStart) && controlsEnabled) return finishSetup()
         when (val view = current) {
             is SetupView -> if (page == Page.SIGN_IN) {
-                val title = "I'm powered by ChatGPT"
+                val title = "I'm powered by Gemini"
                 if (finishingLogin) view.show(title, getString(R.string.sharing_notice), "Finishing sign-in…", busy = true)
                 else if (signing) view.show(title, "Finish sign-in in your browser, then return here.",
                     if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
@@ -264,66 +263,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun signIn() {
-        val switching = page == Page.HOME
-        if (!switching && login.signedIn) return show(Page.ACCESS)
-        awaitingLogin = true
-        if (signing) {
-            try {
-                browserUrl?.let { openSignIn(it) }
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, "A web browser is required.", Toast.LENGTH_LONG).show()
-            }
-            return
-        }
-        signing = true
-        signInError = null
-        refresh()
-        val auth = login
-        val app = applicationContext
-        val service = Intent(app, SignInService::class.java)
-        fun finishCallback() {
-            if (cancelCallback == null) return
-            cancelCallback = null
-            browserUrl = null
-            app.stopService(service)
-        }
-        loginScope.launch {
-            val failure = runCatching {
-                auth.login(switching = switching, openBrowser = { uri, cancel ->
-                    withContext(Dispatchers.Main) {
-                        val activity = awaitActivity()
-                        activity.startForegroundService(service)
-                        cancelCallback = cancel
-                        browserUrl = uri
-                        activity.openSignIn(uri)
-                    }
-                }, awaitReturn = {
-                    withContext(Dispatchers.Main) {
-                        finishCallback()
-                        finishingLogin = true
-                        visible.value?.refresh()
-                        awaitActivity()
-                        Unit
-                    }
-                })
-            }.exceptionOrNull()
-            withContext(Dispatchers.Main) {
-                finishCallback()
-                signing = false
-                finishingLogin = false
-                signInError = when (failure) {
-                    null -> null
-                    is ActivityNotFoundException -> "A web browser is required."
-                    is ChatLogin.Denied -> "Sign-in didn’t complete. Try again."
-                    is UnknownHostException -> "Couldn’t reach OpenAI. Check your connection and try again."
-                    is TimeoutCancellationException, is java.net.SocketTimeoutException -> "Sign-in timed out. Try again."
-                    is ChatLogin.ExchangeFailed -> "OpenAI couldn’t complete sign-in (HTTP ${failure.status}). Try again."
-                    else -> "Sign-in didn’t finish. Check your browser and try again."
-                }
-                if (failure != null) android.util.Log.w("Joyride", "Sign-in failed: " + failure.javaClass.simpleName)
-                visible.value?.refresh()
-            }
-        }
+        // ChatGPT OAuth is retired in Birdfall. Continue directly to Android setup.
+        awaitingLogin = false
+        show(Page.ACCESS)
     }
 
     private fun showAccessGuide() {
@@ -440,7 +382,6 @@ class MainActivity : ComponentActivity() {
         if (page != Page.HOME || accessDenied || signing || live || pendingStart) return
         offerWidget = false
         message = ""
-        if (!login.signedIn) return show(Page.SIGN_IN)
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
         refresh()
