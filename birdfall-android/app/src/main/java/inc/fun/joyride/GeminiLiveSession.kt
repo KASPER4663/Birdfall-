@@ -74,7 +74,9 @@ class GeminiLiveSession(
         name = "phone_action",
         description = "Request a basic visible Android UI action. Coordinates are pixels in the latest shared screen frame. Use only when the user explicitly asks.",
         parameters = mapOf(
-            "action" to Schema.string("One of tap, swipe, type_text, press_key, or scroll"),
+            "action" to Schema.string("One of tap_element, tap, swipe, type_text, press_key, or scroll"),
+            "label" to Schema.string("Exact visible UI label to tap using accessibility, when using tap_element"),
+            "resource_id" to Schema.string("Exact Android accessibility resource ID, when using tap_element"),
             "x" to Schema.string("Starting x coordinate as an integer string, when needed"),
             "y" to Schema.string("Starting y coordinate as an integer string, when needed"),
             "x2" to Schema.string("Ending x coordinate as an integer string for swipe"),
@@ -96,7 +98,7 @@ class GeminiLiveSession(
             text(
                 "You are Birdfall, a voice-controlled Android assistant. " +
                 "You can inspect screenshots and call get_screen_map for visible UI labels, element bounds and clickable state. " +
-                "Use the screen map to identify the intended control; prefer a clearly matching label over guessing coordinates. " +
+                "Use the screen map to identify the intended control. Prefer tap_element with an exact unique label or resource_id; use coordinate taps only when no semantic element is available. " +
                 "After navigation, scrolling, popups or actions, refresh the screen map before choosing another target. " +
                 "Use phone_action only for visible UI actions. Break complex requests into small steps and verify each step. " +
                 "Only act on explicit user requests. Never claim an action succeeded unless the native tool confirms it. " +
