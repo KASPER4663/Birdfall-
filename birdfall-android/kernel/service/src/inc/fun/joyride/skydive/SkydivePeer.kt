@@ -49,7 +49,7 @@ internal class SkydivePeer(
     @Volatile private var lastOcrAt = 0L
     @Volatile private var ocrSnapshot: JSONObject? = null
     private val ocrBusy = AtomicBoolean(false)
-    private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val textRecognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var live: GeminiLiveSession? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -217,7 +217,7 @@ internal class SkydivePeer(
             return
         }
         try {
-            textRecognizer.process(InputImage.fromBitmap(copy, 0))
+            textRecognizer.value.process(InputImage.fromBitmap(copy, 0))
                 .addOnSuccessListener { vision ->
                     val lines = org.json.JSONArray()
                     vision.textBlocks.forEach { block ->
@@ -368,7 +368,7 @@ internal class SkydivePeer(
         closed = true
         runCatching { live?.close() }
         live = null
-        runCatching { textRecognizer.close() }
+        if (textRecognizer.isInitialized()) runCatching { textRecognizer.value.close() }
         main.post {
             runCatching { display?.release() }
             display = null
