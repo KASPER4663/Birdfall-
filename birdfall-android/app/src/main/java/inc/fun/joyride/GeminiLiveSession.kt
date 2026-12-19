@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.json.JSONObject
@@ -42,6 +43,7 @@ import java.io.ByteArrayOutputStream
 class GeminiLiveSession(
     context: Context,
     private val phoneAction: (String, JSONObject) -> JSONObject,
+    private val screenMap: () -> JSONObject,
     private val onState: (State, String?) -> Unit = { _, _ -> }
 ) : AutoCloseable {
     enum class State { IDLE, CONNECTING, CONNECTED, RUNNING, CLOSED, ERROR }
@@ -83,11 +85,20 @@ class GeminiLiveSession(
         )
     )
 
+    private val screenMapDeclaration = FunctionDeclaration(
+        name = "get_screen_map",
+        description = "Inspect the currently visible app's accessible UI elements, labels, bounds and clickable state. Call before choosing a target and refresh after navigation or any action that changes the screen.",
+        parameters = emptyMap()
+    )
+
     private val model by lazy {
         val instruction = content {
             text(
                 "You are Birdfall, a voice-controlled Android assistant. " +
-                "You can inspect the user's shared screen and request visible UI actions using phone_action. " +
+                "You can inspect screenshots and call get_screen_map for visible UI labels, element bounds and clickable state. " +
+                "Use the screen map to identify the intended control; prefer a clearly matching label over guessing coordinates. " +
+                "After navigation, scrolling, popups or actions, refresh the screen map before choosing another target. " +
+                "Use phone_action only for visible UI actions. Break complex requests into small steps and verify each step. " +
                 "Only act on explicit user requests. Never claim an action succeeded unless the native tool confirms it. " +
                 "Never enter passwords, payment details, one-time codes, or other sensitive information. " +
                 "Ask for confirmation before purchases, sending messages, deleting data, or other consequential actions. " +
@@ -103,7 +114,7 @@ class GeminiLiveSession(
                 outputAudioTranscription = AudioTranscriptionConfig()
             },
             systemInstruction = instruction,
-            tools = listOf(Tool.functionDeclarations(listOf(actionDeclaration)))
+            tools = listOf(Tool.functionDeclarations(listOf(actionDeclaration, screenMapDeclaration)))
         )
     }
 
@@ -140,6 +151,13 @@ class GeminiLiveSession(
     }
 
     private fun handleFunctionCall(call: FunctionCallPart): FunctionResponsePart {
+        if (call.name == "get_screen_map") {
+            val snapshot = runCatching { screenMap() }
+                .getOrElse { JSONObject().put("available", false) }
+            val payload = runCatching { Json.parseToJsonElement(snapshot.toString()) as JsonObject }
+                .getOrElse { JsonObject(mapOf("available" to JsonPrimitive(false))) }
+            return FunctionResponsePart(call.name, payload, call.id)
+        }
         if (call.name != "phone_action") {
             return FunctionResponsePart(call.name, JsonObject(mapOf("success" to JsonPrimitive(false),
                 "message" to JsonPrimitive("Unsupported action"))), call.id)
