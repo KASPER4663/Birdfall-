@@ -1,10 +1,17 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Birdfall</string>
+    <string name="skydive_access_title">Birdfall is ready to connect</string>
+    <string name="skydive_access_detail">Birdfall uses Firebase AI Logic and Gemini Live.</string>
+    <string name="switch_account">Account settings</string>
     <string name="controls_name">Birdfall Controls</string>
     <string name="controls_wait">Connecting to Birdfall Controls…</string>
     <string name="controls_timeout">Birdfall Controls didn’t connect. Tap Start to try again.</string>
     <string name="controls_hint">Tap %1$s.\nBlocked? Return to Joyride.</string>
     <string name="home_credit">Birdfall</string>
+    <string name="sign_in_channel">Connection</string>
+    <string name="signing_in">Connecting to Birdfall…</string>
+    <string name="return_to_finish">Return to Birdfall to finish setup.</string>
+    <string name="login_cancelled">Setup was cancelled. Return to Birdfall to try again.</string>
     <string name="more_options">More options</string>
     <string name="replay_setup">Replay setup</string>
     <string name="sign_out">Sign out</string>
