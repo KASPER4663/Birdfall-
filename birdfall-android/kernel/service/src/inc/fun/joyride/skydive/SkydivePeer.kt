@@ -167,8 +167,28 @@ internal class SkydivePeer(
 
     private fun currentScreenMap(): JSONObject {
         if (closed) return JSONObject().put("available", false)
-        return runCatching { SkydiveWindows.instance?.screenMap() }
-            .getOrNull() ?: JSONObject().put("available", false)
+        // AccessibilityService window/tree access is safest on Android's main
+        // thread. Gemini may request this tool from its realtime callback thread.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return runCatching { SkydiveWindows.instance?.screenMap() }
+                .getOrNull() ?: JSONObject().put("available", false)
+        }
+        val latch = CountDownLatch(1)
+        var snapshot = JSONObject().put("available", false)
+        if (!main.post {
+            try {
+                if (!closed) {
+                    snapshot = runCatching { SkydiveWindows.instance?.screenMap() }
+                        .getOrNull() ?: JSONObject().put("available", false)
+                }
+            } finally {
+                latch.countDown()
+            }
+        }) return snapshot
+        if (!latch.await(2, TimeUnit.SECONDS)) {
+            Log.w("BirdfallGemini", "Screen map request timed out waiting for Android main thread")
+        }
+        return snapshot
     }
 
     private fun performPhoneAction(action: String, args: JSONObject): JSONObject {
