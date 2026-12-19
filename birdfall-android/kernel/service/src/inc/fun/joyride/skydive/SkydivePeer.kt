@@ -47,6 +47,8 @@ internal class SkydivePeer(
     @Volatile private var closed = false
     @Volatile private var lastFrameAt = 0L
     @Volatile private var lastOcrAt = 0L
+    @Volatile private var lastScreenContextSignature = ""
+    @Volatile private var lastScreenContextAt = 0L
     @Volatile private var ocrSnapshot: JSONObject? = null
     private val ocrBusy = AtomicBoolean(false)
     private val textRecognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -151,6 +153,7 @@ internal class SkydivePeer(
                         owner.observe()
                         val epoch = owner.generation
                         if (epoch >= 0 && owner.frame(epoch, SystemClock.elapsedRealtime(), captured.width, captured.height)) {
+                            publishScreenContext()
                             analyzeFrameText(captured)
                             live?.sendScreenFrame(captured)
                         }
@@ -172,6 +175,24 @@ internal class SkydivePeer(
             }
         }, captureHandler)
         return nextReader
+    }
+
+    private fun publishScreenContext() {
+        if (closed) return
+        val snapshot = currentScreenMap()
+        if (!snapshot.optBoolean("available")) return
+        val signature = buildString {
+            append(snapshot.optString("package"))
+            append('|')
+            append(snapshot.optJSONArray("elements")?.toString().orEmpty())
+        }
+        if (signature == lastScreenContextSignature) return
+        val now = SystemClock.elapsedRealtime()
+        // Avoid flooding the live conversation during animations or rapid layout churn.
+        if (lastScreenContextAt != 0L && now - lastScreenContextAt < 700L) return
+        lastScreenContextSignature = signature
+        lastScreenContextAt = now
+        live?.updateScreenContext(snapshot)
     }
 
     private fun currentScreenMap(): JSONObject {
