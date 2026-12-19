@@ -82,6 +82,45 @@ class SkydiveWindows : AccessibilityService() {
     }
 
     /**
+     * Clicks one uniquely matching visible accessibility element by exact label or
+     * resource ID. Ambiguous matches are rejected rather than guessed.
+     */
+    fun clickElement(label: String, resourceId: String): Boolean {
+        if (target() == null || (label.isBlank() && resourceId.isBlank())) return false
+        val focused = windows.firstOrNull { it.isFocused } ?: return false
+        val root = focused.root ?: return false
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg.isBlank() || !navigationAllowed(focused.type, pkg, root)) return false
+
+        val matches = ArrayList<AccessibilityNodeInfo>()
+        val pending = ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < 240) {
+            val node = pending.removeFirst()
+            visited++
+            if (!node.isVisibleToUser || node.isEditable || node.isPassword ||
+                SkydiveEditor.sensitive(node.inputType)) continue
+            val nodeLabel = (node.contentDescription?.toString() ?: node.text?.toString())
+                .orEmpty().trim()
+            val labelMatches = label.isNotBlank() && nodeLabel.equals(label.trim(), ignoreCase = true)
+            val idMatches = resourceId.isNotBlank() && node.viewIdResourceName == resourceId
+            if (labelMatches || idMatches) matches.add(node)
+            for (index in 0 until minOf(node.childCount, 40)) {
+                node.getChild(index)?.let(pending::addLast)
+            }
+        }
+        if (matches.size != 1) return false
+        var candidate: AccessibilityNodeInfo? = matches.single()
+        repeat(6) {
+            val node = candidate ?: return false
+            if (node.isClickable && node.isEnabled) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            candidate = node.parent
+        }
+        return false
+    }
+
+    /**
      * Builds a bounded, privacy-filtered map of the currently focused app's visible UI.
      * Editable fields are deliberately omitted so typed text, passwords and codes are
      * never sent to the model as screen metadata.
