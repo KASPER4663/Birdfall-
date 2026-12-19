@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -55,6 +56,7 @@ class GeminiLiveSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var session: LiveSession? = null
     @Volatile private var closed = false
+    @Volatile private var audioWatchdogStarted = false
     // Keep only the newest pending frame so slow video uploads cannot build a backlog
     // alongside the real-time microphone stream.
     private val screenFrames = Channel<ByteArray>(Channel.CONFLATED)
@@ -151,19 +153,9 @@ class GeminiLiveSession(
             }
             session = live
             onState(State.CONNECTED, null)
-            live.startAudioConversation(
-                functionCallHandler = ::handleFunctionCall,
-                transcriptHandler = { input, output ->
-                    // Record event presence only; never log private spoken content.
-                    Log.i("BirdfallGemini", "Audio transcript event input=${input != null} output=${output != null}")
-                },
-                goAwayHandler = {
-                    Log.w("BirdfallGemini", "Gemini Live server requested session shutdown")
-                    onState(State.ERROR, "Gemini Live server requested session shutdown")
-                },
-                enableInterruptions = true
-            )
+            startAudioTransport(live)
             onState(State.RUNNING, null)
+            startAudioWatchdog()
         } catch (error: Exception) {
             Log.e("BirdfallGemini", "Gemini Live connection failed", error)
             onState(State.ERROR, error.message ?: error.javaClass.simpleName)
@@ -171,6 +163,54 @@ class GeminiLiveSession(
         }
     }
 
+    private suspend fun startAudioTransport(live: LiveSession) {
+        live.startAudioConversation(
+            functionCallHandler = ::handleFunctionCall,
+            transcriptHandler = { input, output ->
+                Log.i("BirdfallGemini", "Audio transcript event input=${input != null} output=${output != null}")
+            },
+            goAwayHandler = {
+                Log.w("BirdfallGemini", "Gemini Live server sent a go-away notice")
+                onState(State.ERROR, "Gemini Live server is preparing to disconnect")
+            },
+            enableInterruptions = true
+        )
+        Log.i("BirdfallGemini", "Audio transport started; active=${live.isAudioConversationActive()} closed=${live.isClosed()}")
+    }
+
+    private fun startAudioWatchdog() {
+        if (audioWatchdogStarted) return
+        audioWatchdogStarted = true
+        scope.launch {
+            var recoveryAttempts = 0
+            while (!closed) {
+                delay(1500)
+                val active = session ?: break
+                if (active.isClosed()) {
+                    Log.w("BirdfallGemini", "Audio watchdog: live websocket is closed")
+                    onState(State.ERROR, "Gemini Live connection closed")
+                    break
+                }
+                val audioActive = runCatching { active.isAudioConversationActive() }.getOrDefault(false)
+                if (audioActive) {
+                    recoveryAttempts = 0
+                    continue
+                }
+                Log.w("BirdfallGemini", "Audio watchdog: microphone conversation is inactive")
+                if (recoveryAttempts >= 2) {
+                    onState(State.ERROR, "Microphone capture stopped; reconnect required")
+                    break
+                }
+                recoveryAttempts++
+                try {
+                    startAudioTransport(active)
+                    onState(State.RUNNING, null)
+                } catch (error: Exception) {
+                    Log.e("BirdfallGemini", "Audio capture recovery attempt $recoveryAttempts failed", error)
+                }
+            }
+        }
+    }
     private fun handleFunctionCall(call: FunctionCallPart): FunctionResponsePart {
         if (call.name == "get_screen_map") {
             val snapshot = runCatching { screenMap() }
