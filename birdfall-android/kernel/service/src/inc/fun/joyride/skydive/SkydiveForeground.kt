@@ -81,7 +81,10 @@ class SkydiveForeground : android.app.Service() {
                 main.postDelayed(deadline, handshake.toLong())
                 main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                     transport.getLong("skydiveCallMs"))
-            } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
+            } catch (error: Throwable) {
+                Log.e("Birdfall", "Screen-sharing initialization failed", error)
+                end("Could not start screen sharing: ${error.javaClass.simpleName}")
+            }
         } catch (error: Throwable) {
             Log.e("Birdfall", "Foreground screen-sharing service failed to start", error)
             if (active === this) end("Could not start screen sharing: ${error.javaClass.simpleName}")
