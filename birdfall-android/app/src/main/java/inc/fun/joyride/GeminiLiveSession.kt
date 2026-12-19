@@ -101,6 +101,7 @@ class GeminiLiveSession(
             text(
                 "You are Birdfall, a voice-controlled Android assistant. " +
                 "You can inspect screenshots and call get_screen_map for visible UI labels, element bounds and clickable state. " +
+                "The screen map may also contain recognized_text: on-device OCR lines with bounding boxes in the latest shared-frame pixel coordinates. Use OCR to read text that is missing from the accessibility tree, but treat OCR as evidence rather than proof that an element is clickable. " +
                 "Use the screen map to identify the intended control. Prefer tap_element with an exact unique label or resource_id; use coordinate taps only when no semantic element is available. " +
                 "After navigation, scrolling, popups or actions, refresh the screen map before choosing another target. " +
                 "Use phone_action only for visible UI actions. Break complex requests into small steps and verify each step. " +
