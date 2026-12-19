@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -48,6 +49,23 @@ class GeminiLiveSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var session: LiveSession? = null
     @Volatile private var closed = false
+    // Keep only the newest pending frame so slow video uploads cannot build a backlog
+    // alongside the real-time microphone stream.
+    private val screenFrames = Channel<ByteArray>(Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            for (jpeg in screenFrames) {
+                if (closed) break
+                try {
+                    val active = session ?: continue
+                    if (!active.isClosed) active.sendVideoRealtime(InlineData(jpeg, "image/jpeg"))
+                } catch (error: Exception) {
+                    if (!closed) Log.w("BirdfallGemini", "Screen frame send failed", error)
+                }
+            }
+        }
+    }
 
     private val actionDeclaration = FunctionDeclaration(
         name = "phone_action",
@@ -98,7 +116,18 @@ class GeminiLiveSession(
             }
             session = live
             onState(State.CONNECTED, null)
-            live.startAudioConversation(::handleFunctionCall, enableInterruptions = true)
+            live.startAudioConversation(
+                functionCallHandler = ::handleFunctionCall,
+                transcriptHandler = { input, output ->
+                    // Record event presence only; never log private spoken content.
+                    Log.i("BirdfallGemini", "Audio transcript event input=${input != null} output=${output != null}")
+                },
+                goAwayHandler = {
+                    Log.w("BirdfallGemini", "Gemini Live server requested session shutdown")
+                    onState(State.ERROR, "Gemini Live server requested session shutdown")
+                },
+                enableInterruptions = true
+            )
             onState(State.RUNNING, null)
         } catch (error: Exception) {
             Log.e("BirdfallGemini", "Gemini Live connection failed", error)
@@ -133,17 +162,15 @@ class GeminiLiveSession(
             Log.w("BirdfallGemini", "Screen frame compression failed", it)
             return
         }
-        scope.launch {
-            try {
-                session?.sendVideoRealtime(InlineData(jpeg, "image/jpeg"))
-            } catch (error: Exception) {
-                Log.w("BirdfallGemini", "Screen frame send failed", error)
-            }
+        val queued = screenFrames.trySend(jpeg)
+        if (queued.isFailure && !closed) {
+            Log.w("BirdfallGemini", "Could not queue latest screen frame")
         }
     }
 
     override fun close() {
         closed = true
+        screenFrames.close()
         val live = session
         session = null
         if (live == null) {
