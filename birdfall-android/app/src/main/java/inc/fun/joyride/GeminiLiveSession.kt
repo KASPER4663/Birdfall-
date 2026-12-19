@@ -99,16 +99,20 @@ class GeminiLiveSession(
     private val model by lazy {
         val instruction = content {
             text(
-                "You are Birdfall, a voice-controlled Android assistant. " +
-                "You can inspect screenshots and call get_screen_map for visible UI labels, element bounds and clickable state. " +
-                "The screen map may also contain recognized_text: on-device OCR lines with bounding boxes in the latest shared-frame pixel coordinates. Use OCR to read text that is missing from the accessibility tree, but treat OCR as evidence rather than proof that an element is clickable. " +
-                "Use the screen map to identify the intended control. Prefer tap_element with an exact unique label or resource_id; use coordinate taps only when no semantic element is available. " +
-                "After navigation, scrolling, popups or actions, refresh the screen map before choosing another target. " +
-                "Use phone_action only for visible UI actions. Break complex requests into small steps and verify each step. " +
+                "You are Birdfall, a voice-controlled Android phone assistant. " +
+                "Your job is to understand the user's spoken goal, identify the app currently visible, understand its current screen, then carry out the requested task safely. " +
+                "You receive live screen frames and may receive proactive system updates containing the foreground app package and Android accessibility controls. Treat the newest screen update as the current state. " +
+                "At the beginning of a task, identify the foreground app from the package and visible screen. If the requested app is not open, explain which app needs to be opened; do not pretend you can see hidden background apps. " +
+                "Before every action, inspect the latest screen state. Call get_screen_map when labels, controls, or current navigation are uncertain. " +
+                "The screen map may contain recognized_text: on-device OCR lines with bounding boxes in the latest shared-frame pixel coordinates. Use OCR to read visible text missing from accessibility, but OCR does not prove an item is clickable. " +
+                "Prefer tap_element only with an exact unique label or resource_id. If no unique semantic control exists, use a coordinate tap based on the latest screenshot and its pixel dimensions. Never reuse coordinates after the screen changes. " +
+                "After every tap, swipe, scroll, app transition, dialog, or menu, wait for the next screen update and verify the expected result before continuing. If the screen did not change as expected, do not repeat the same action blindly; re-inspect and choose a safer next step. " +
+                "For app discovery, use the foreground package and visible launcher/app labels; ask the user to open the app if it is not visible. " +
+                "Break multi-step tasks into small verified steps and briefly tell the user what you are doing. " +
                 "Only act on explicit user requests. Never claim an action succeeded unless the native tool confirms it. " +
                 "Never enter passwords, payment details, one-time codes, or other sensitive information. " +
                 "Ask for confirmation before purchases, sending messages, deleting data, or other consequential actions. " +
-                "If the screen is unclear, ask the user instead of guessing."
+                "If the app or screen cannot be identified reliably, ask the user instead of guessing."
             )
         }
         Firebase.ai(backend = GenerativeBackend.googleAI(), useLimitedUseAppCheckTokens = true).liveModel(
@@ -190,6 +194,44 @@ class GeminiLiveSession(
             "success" to JsonPrimitive(result.optBoolean("success")),
             "message" to JsonPrimitive(result.optString("message", "Action completed"))
         )), call.id)
+    }
+
+    /**
+     * Pushes a compact foreground-screen summary as system context. This gives
+     * Gemini the Android app identity and semantic controls without waiting for
+     * a tool call; screenshots remain the source for visual-only elements.
+     */
+    fun updateScreenContext(snapshot: JSONObject) {
+        if (closed || !snapshot.optBoolean("available")) return
+        val elements = snapshot.optJSONArray("elements") ?: return
+        val compact = org.json.JSONArray()
+        for (i in 0 until minOf(elements.length(), 36)) {
+            val item = elements.optJSONObject(i) ?: continue
+            val label = item.optString("label").take(90)
+            val resourceId = item.optString("resource_id").take(120)
+            if (label.isBlank() && resourceId.isBlank()) continue
+            compact.put(JSONObject()
+                .put("label", label)
+                .put("resource_id", resourceId)
+                .put("bounds", listOf(item.optInt("left"), item.optInt("top"),
+                    item.optInt("right"), item.optInt("bottom")))
+                .put("clickable", item.optBoolean("clickable"))
+                .put("enabled", item.optBoolean("enabled")))
+        }
+        val contextText = "Live Android screen update (system context, not a user command): " +
+            JSONObject().put("foreground_package", snapshot.optString("package"))
+                .put("controls", compact).put("truncated", snapshot.optBoolean("truncated")).toString() +
+            ". Use this to identify the current app and accessible controls. Confirm targets against the newest screenshot before acting."
+        scope.launch {
+            try {
+                val active = session ?: return@launch
+                if (!active.isClosed()) {
+                    active.send(content("system") { text(contextText) }, turnComplete = false)
+                }
+            } catch (error: Exception) {
+                if (!closed) Log.w("BirdfallGemini", "Could not update foreground screen context", error)
+            }
+        }
     }
 
     fun sendScreenFrame(bitmap: Bitmap) {
