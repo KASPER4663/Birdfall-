@@ -47,6 +47,7 @@ internal class SkydivePeer(
     private var display: VirtualDisplay? = null
     @Volatile private var reader: ImageReader? = null
     // Resize notifications can arrive before createVirtualDisplay() has returned,
+    // and callback identity checks prevent retired ImageReaders from feeding frames.
     // and Samsung may emit several resize callbacks for one rotation. Keep the
     // newest request and apply it only after the display/reader pair is ready.
     private var pendingResize: Pair<Int, Int>? = null
