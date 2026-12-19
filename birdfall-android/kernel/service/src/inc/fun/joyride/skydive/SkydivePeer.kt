@@ -76,9 +76,23 @@ internal class SkydivePeer(
     private fun createDisplay() {
         val width = size.first.coerceAtLeast(2)
         val height = size.second.coerceAtLeast(2)
-        val density = owner.resources.displayMetrics.densityDpi
-        val nextReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 3)
+        val density = owner.resources.configuration.densityDpi.coerceAtLeast(1)
+        val nextReader = createReader(width, height)
         reader = nextReader
+        display = projection?.createVirtualDisplay(
+            "Birdfall screen",
+            width, height, density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            nextReader.surface, null, captureHandler
+        ) ?: run {
+            nextReader.close()
+            reader = null
+            error("Could not create screen capture display")
+        }
+    }
+
+    private fun createReader(width: Int, height: Int): ImageReader {
+        val nextReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 3)
         nextReader.setOnImageAvailableListener({ source ->
             var frame: Bitmap? = null
             try {
@@ -90,9 +104,9 @@ internal class SkydivePeer(
                     val plane = it.planes.firstOrNull() ?: return@use
                     val pixelStride = plane.pixelStride
                     val rowStride = plane.rowStride
-                    if (pixelStride <= 0 || rowStride <= 0) error("Invalid screen frame layout")
+                    require(pixelStride > 0 && rowStride > 0) { "Invalid screen frame layout" }
                     val paddedWidth = rowStride / pixelStride
-                    if (paddedWidth < it.width) error("Screen frame stride is smaller than its width")
+                    require(paddedWidth >= it.width) { "Screen frame stride is smaller than its width" }
                     val raw = Bitmap.createBitmap(paddedWidth, it.height, Bitmap.Config.ARGB_8888)
                     try {
                         raw.copyPixelsFromBuffer(plane.buffer)
@@ -100,12 +114,12 @@ internal class SkydivePeer(
                             Bitmap.createBitmap(raw, 0, 0, it.width, it.height)
                         else raw
                     } finally {
-                        if (frame !== raw) raw.recycle()
+                        if (frame !== raw && !raw.isRecycled) raw.recycle()
                     }
                 }
                 val captured = frame ?: return@setOnImageAvailableListener
                 frame = null
-                main.post {
+                if (!main.post {
                     try {
                         if (closed) return@post
                         owner.observe()
@@ -119,6 +133,8 @@ internal class SkydivePeer(
                     } finally {
                         if (!captured.isRecycled) captured.recycle()
                     }
+                }) {
+                    if (!captured.isRecycled) captured.recycle()
                 }
             } catch (error: Throwable) {
                 Log.e("BirdfallGemini", "Screen frame capture failed", error)
@@ -128,12 +144,7 @@ internal class SkydivePeer(
                 }
             }
         }, captureHandler)
-        display = projection?.createVirtualDisplay(
-            "Birdfall screen",
-            width, height, density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            nextReader.surface, null, captureHandler
-        ) ?: error("Could not create screen capture display")
+        return nextReader
     }
 
     private fun performPhoneAction(action: String, args: JSONObject): JSONObject {
@@ -202,13 +213,23 @@ internal class SkydivePeer(
         size = next
         main.post {
             if (closed) return@post
-            display?.release()
-            display = null
-            reader?.close()
-            reader = null
-            runCatching { createDisplay() }.onFailure {
-                Log.e("BirdfallGemini", "Could not resize screen stream", it)
-                owner.end("Screen sharing could not resize")
+            var replacement: ImageReader? = null
+            try {
+                val currentDisplay = display ?: error("Screen display is unavailable")
+                val oldReader = reader ?: error("Screen reader is unavailable")
+                val width = size.first.coerceAtLeast(2)
+                val height = size.second.coerceAtLeast(2)
+                val density = owner.resources.configuration.densityDpi.coerceAtLeast(1)
+                replacement = createReader(width, height)
+                currentDisplay.resize(width, height, density)
+                currentDisplay.setSurface(replacement.surface)
+                reader = replacement
+                replacement = null
+                oldReader.close()
+            } catch (error: Throwable) {
+                replacement?.close()
+                Log.e("BirdfallGemini", "Could not resize screen stream", error)
+                if (!closed) owner.end("Screen sharing could not resize: ${error.javaClass.simpleName}")
             }
         }
     }
