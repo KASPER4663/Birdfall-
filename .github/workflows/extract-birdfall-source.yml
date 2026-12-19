@@ -1,0 +1,40 @@
+name: Extract Birdfall Android source
+
+on:
+  push:
+    branches: [birdfall-dev]
+    paths:
+      - ".github/workflows/extract-birdfall-source.yml"
+      - "Birdfall-branded-source.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: birdfall-dev
+          persist-credentials: true
+      - name: Extract source archive
+        run: |
+          set -euo pipefail
+          test -f Birdfall-branded-source.zip
+          test ! -e birdfall-android
+          mkdir -p /tmp/birdfall-source
+          unzip -q Birdfall-branded-source.zip -d /tmp/birdfall-source
+          test -f /tmp/birdfall-source/joyride-0.1.25/settings.gradle.kts
+          test -f /tmp/birdfall-source/joyride-0.1.25/app/build.gradle.kts
+          cp -a /tmp/birdfall-source/joyride-0.1.25 birdfall-android
+          test -x birdfall-android/gradlew
+          echo "Extracted $(find birdfall-android -type f | wc -l) files"
+      - name: Commit extracted project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add birdfall-android
+          git commit -m "build: extract Birdfall Android source project"
+          git push origin HEAD:birdfall-dev
