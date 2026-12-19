@@ -15,6 +15,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.concurrent.atomic.AtomicBoolean
 import inc.`fun`.joyride.GeminiLiveSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +46,10 @@ internal class SkydivePeer(
     private val captureHandler = Handler(captureThread.looper)
     @Volatile private var closed = false
     @Volatile private var lastFrameAt = 0L
+    @Volatile private var lastOcrAt = 0L
+    @Volatile private var ocrSnapshot: JSONObject? = null
+    private val ocrBusy = AtomicBoolean(false)
+    private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var live: GeminiLiveSession? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -143,6 +151,7 @@ internal class SkydivePeer(
                         owner.observe()
                         val epoch = owner.generation
                         if (epoch >= 0 && owner.frame(epoch, SystemClock.elapsedRealtime(), captured.width, captured.height)) {
+                            analyzeFrameText(captured)
                             live?.sendScreenFrame(captured)
                         }
                     } catch (error: Throwable) {
@@ -169,26 +178,76 @@ internal class SkydivePeer(
         if (closed) return JSONObject().put("available", false)
         // AccessibilityService window/tree access is safest on Android's main
         // thread. Gemini may request this tool from its realtime callback thread.
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return runCatching { SkydiveWindows.instance?.screenMap() }
+        val snapshot = if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching { SkydiveWindows.instance?.screenMap() }
                 .getOrNull() ?: JSONObject().put("available", false)
-        }
-        val latch = CountDownLatch(1)
-        var snapshot = JSONObject().put("available", false)
-        if (!main.post {
-            try {
-                if (!closed) {
-                    snapshot = runCatching { SkydiveWindows.instance?.screenMap() }
-                        .getOrNull() ?: JSONObject().put("available", false)
+        } else {
+            val latch = CountDownLatch(1)
+            var result = JSONObject().put("available", false)
+            if (main.post {
+                try {
+                    if (!closed) {
+                        result = runCatching { SkydiveWindows.instance?.screenMap() }
+                            .getOrNull() ?: JSONObject().put("available", false)
+                    }
+                } finally {
+                    latch.countDown()
                 }
-            } finally {
-                latch.countDown()
+            }) {
+                if (!latch.await(2, TimeUnit.SECONDS)) {
+                    Log.w("BirdfallGemini", "Screen map request timed out waiting for Android main thread")
+                }
             }
-        }) return snapshot
-        if (!latch.await(2, TimeUnit.SECONDS)) {
-            Log.w("BirdfallGemini", "Screen map request timed out waiting for Android main thread")
+            result
+        }
+        val ocr = ocrSnapshot
+        if (ocr != null && SystemClock.elapsedRealtime() - lastOcrAt < 3000L) {
+            snapshot.put("recognized_text", ocr)
         }
         return snapshot
+    }
+
+    private fun analyzeFrameText(bitmap: Bitmap) {
+        val now = SystemClock.elapsedRealtime()
+        if (closed || now - lastOcrAt < 900L || !ocrBusy.compareAndSet(false, true)) return
+        lastOcrAt = now
+        val copy = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        if (copy == null) {
+            ocrBusy.set(false)
+            return
+        }
+        try {
+            textRecognizer.process(InputImage.fromBitmap(copy, 0))
+                .addOnSuccessListener { vision ->
+                    val lines = org.json.JSONArray()
+                    vision.textBlocks.forEach { block ->
+                        block.lines.forEach { line ->
+                            val bounds = line.boundingBox ?: return@forEach
+                            if (line.text.isNotBlank() && lines.length() < 80) {
+                                lines.put(JSONObject()
+                                    .put("text", line.text.take(120))
+                                    .put("left", bounds.left).put("top", bounds.top)
+                                    .put("right", bounds.right).put("bottom", bounds.bottom))
+                            }
+                        }
+                    }
+                    ocrSnapshot = JSONObject()
+                        .put("frame_width", bitmap.width)
+                        .put("frame_height", bitmap.height)
+                        .put("lines", lines)
+                }
+                .addOnFailureListener { error ->
+                    Log.w("BirdfallVision", "On-device text recognition failed", error)
+                }
+                .addOnCompleteListener {
+                    if (!copy.isRecycled) copy.recycle()
+                    ocrBusy.set(false)
+                }
+        } catch (error: Exception) {
+            if (!copy.isRecycled) copy.recycle()
+            ocrBusy.set(false)
+            Log.w("BirdfallVision", "Could not start on-device text recognition", error)
+        }
     }
 
     private fun performPhoneAction(action: String, args: JSONObject): JSONObject {
@@ -309,6 +368,7 @@ internal class SkydivePeer(
         closed = true
         runCatching { live?.close() }
         live = null
+        runCatching { textRecognizer.close() }
         main.post {
             runCatching { display?.release() }
             display = null
