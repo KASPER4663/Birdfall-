@@ -354,6 +354,10 @@ class MainActivity : ComponentActivity() {
             true
         }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            options.menu.add("Show Firebase debug token").setOnMenuItemClickListener {
+                showFirebaseDebugToken()
+                true
+            }
             options.menu.add(R.string.replay_setup).setOnMenuItemClickListener {
                 unwrapped = false
                 show(Page.WELCOME)
@@ -376,6 +380,38 @@ class MainActivity : ComponentActivity() {
         options.setOnDismissListener { popup = null }
         popup = options
         options.show()
+    }
+
+    /**
+     * Debug-only helper for testers without access to Android Studio/ADB.
+     * Firebase's Android debug provider persists its generated secret in an
+     * SDK-owned SharedPreferences file. This key is undocumented and may change
+     * with Firebase SDK updates; keep this helper debug-only.
+     */
+    private fun showFirebaseDebugToken() {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val app = com.google.firebase.FirebaseApp.getInstance()
+        val prefsName = "com.google.firebase.appcheck.debug.store.${app.persistenceKey}"
+        val token = getSharedPreferences(prefsName, MODE_PRIVATE)
+            .getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null)
+        if (token.isNullOrBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("Firebase debug token not generated")
+                .setMessage("Press Start once to initialize Firebase App Check, then reopen this menu and choose Show Firebase debug token.")
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Firebase App Check debug token")
+            .setMessage(token)
+            .setPositiveButton("Copy token") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Firebase App Check debug token", token))
+                Toast.makeText(this, "Debug token copied. Keep it private.", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun startVoice() {
