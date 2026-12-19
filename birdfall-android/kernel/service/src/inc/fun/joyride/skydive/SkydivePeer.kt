@@ -62,6 +62,10 @@ internal class SkydivePeer(
                     override fun onStop() {
                         if (!closed) owner.end("Screen sharing stopped")
                     }
+
+                    override fun onCapturedContentResize(width: Int, height: Int) {
+                        if (!closed && width > 1 && height > 1) resize(width to height)
+                    }
                 }, main)
                 createDisplay()
                 session.connectAndStartAudio()
