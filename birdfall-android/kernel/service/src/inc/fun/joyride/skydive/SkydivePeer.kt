@@ -55,7 +55,7 @@ internal class SkydivePeer(
     fun start() {
         scope.launch {
             try {
-                val session = GeminiLiveSession(owner.applicationContext, ::performPhoneAction) { state, detail ->
+                val session = GeminiLiveSession(owner.applicationContext, ::performPhoneAction, ::currentScreenMap) { state, detail ->
                     Log.i("BirdfallGemini", "Live state=$state detail=${detail.orEmpty()}")
                 }
                 live = session
@@ -163,6 +163,12 @@ internal class SkydivePeer(
             }
         }, captureHandler)
         return nextReader
+    }
+
+    private fun currentScreenMap(): JSONObject {
+        if (closed) return JSONObject().put("available", false)
+        return runCatching { SkydiveWindows.instance?.screenMap() }
+            .getOrNull() ?: JSONObject().put("available", false)
     }
 
     private fun performPhoneAction(action: String, args: JSONObject): JSONObject {
