@@ -189,6 +189,13 @@ class SkydiveForeground : android.app.Service() {
     }
 
     fun end(reason: String? = null, timedOut: Boolean = false, accessDenied: Boolean = false) {
+        // Session termination can originate in Gemini/IO coroutines. All teardown
+        // touches WindowManager overlays, Toasts, widgets and Activity UI, so marshal
+        // the entire operation to the main thread before checking or changing state.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { end(reason, timedOut, accessDenied) }
+            return
+        }
         if (active !== this) return
         current.value = null
         ax.clearBinding()
