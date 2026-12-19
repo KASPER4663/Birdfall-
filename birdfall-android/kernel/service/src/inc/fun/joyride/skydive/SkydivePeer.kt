@@ -45,7 +45,7 @@ internal class SkydivePeer(
     private var live: GeminiLiveSession? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
-    private var reader: ImageReader? = null
+    @Volatile private var reader: ImageReader? = null
     // Resize notifications can arrive before createVirtualDisplay() has returned,
     // and Samsung may emit several resize callbacks for one rotation. Keep the
     // newest request and apply it only after the display/reader pair is ready.
@@ -110,10 +110,13 @@ internal class SkydivePeer(
         nextReader.setOnImageAvailableListener({ source ->
             var frame: Bitmap? = null
             try {
+                // ImageReader can deliver a queued callback after a resize swaps
+                // surfaces. Never acquire from or process a retired reader.
+                if (closed || source !== reader) return@setOnImageAvailableListener
                 val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
                 image.use {
                     val now = SystemClock.elapsedRealtime()
-                    if (now - lastFrameAt < 950 || closed) return@use
+                    if (now - lastFrameAt < 950 || closed || source !== reader) return@use
                     lastFrameAt = now
                     val plane = it.planes.firstOrNull() ?: return@use
                     val pixelStride = plane.pixelStride
@@ -135,7 +138,7 @@ internal class SkydivePeer(
                 frame = null
                 if (!main.post {
                     try {
-                        if (closed) return@post
+                        if (closed || source !== reader) return@post
                         owner.observe()
                         val epoch = owner.generation
                         if (epoch >= 0 && owner.frame(epoch, SystemClock.elapsedRealtime(), captured.width, captured.height)) {
