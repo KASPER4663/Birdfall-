@@ -27,7 +27,8 @@ class ChatLogin(context: Context) {
     private val issuer = "https://auth.openai.com"
     private val callback = "http://127.0.0.1:1455/auth/callback"
     private val alias = "joyride.login"
-    val signedIn get() = store.contains("session")
+    // Firebase AI Logic authenticates the app through Firebase; no ChatGPT account is needed.
+    val signedIn get() = true
 
     private fun key(): Key {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -39,8 +40,7 @@ class ChatLogin(context: Context) {
     }
 
     fun signOut() {
-        store.edit().clear().apply()
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        // There is no provider account to sign out of in Birdfall.
     }
 
     private fun encode(bytes: ByteArray) =
