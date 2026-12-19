@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -48,3 +48,41 @@ jobs:
             birdfall-android/app/build/outputs/apk/debug/*.apk
             birdfall-android/app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: warn
+      - name: Prepare permanent version archive
+        if: success()
+        id: package
+        run: |
+          VERSION_NAME=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' birdfall-android/app/build.gradle.kts | head -n 1)
+          VERSION_CODE=$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\).*/\1/p' birdfall-android/app/build.gradle.kts | head -n 1)
+          test -n "$VERSION_NAME"
+          test -n "$VERSION_CODE"
+          APK="birdfall-android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          mkdir -p release-assets
+          cp "$APK" "release-assets/Birdfall-v${VERSION_NAME}-build${GITHUB_RUN_NUMBER}.apk"
+          zip -qr "release-assets/Birdfall-source-build${GITHUB_RUN_NUMBER}.zip" birdfall-android backend docs Birdfall-branded-source.zip
+          zip -qr "release-assets/Birdfall-documents-build${GITHUB_RUN_NUMBER}.zip" docs backend/README.md backend/openai-compat/README.md .github/workflows/birdfall-android-build.yml
+          cat > release-assets/BUILD-INFO.txt <<EOF
+          Birdfall build: ${GITHUB_RUN_NUMBER}
+          Version name: ${VERSION_NAME}
+          Version code: ${VERSION_CODE}
+          Commit: ${GITHUB_SHA}
+          Branch: ${GITHUB_REF_NAME}
+          Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          Build and unit-test command: assembleDebug testDebugUnitTest
+          EOF
+          (cd release-assets && sha256sum *.apk *.zip BUILD-INFO.txt > SHA256SUMS.txt)
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+      - name: Publish permanent GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="birdfall-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Birdfall Build ${GITHUB_RUN_NUMBER} (v${{ steps.package.outputs.version_name }})" \
+            --notes "Automated Birdfall release. Android build and unit tests passed. Version code: ${{ steps.package.outputs.version_code }}. Commit: $GITHUB_SHA. Includes installable APK, complete source archive, documentation archive, build information and SHA-256 checksums. Keep the persistent signing key and its password private; they are not included."
