@@ -59,7 +59,8 @@ class GeminiLiveSession(
             "x2" to Schema.string("Ending x coordinate as an integer string for swipe"),
             "y2" to Schema.string("Ending y coordinate as an integer string for swipe"),
             "text" to Schema.string("Text to type, only for type_text"),
-            "key" to Schema.string("Key name, only for press_key")
+            "key" to Schema.string("Key name, only for press_key"),
+            "direction" to Schema.string("Scroll direction: up or down")
         )
     )
 
@@ -126,11 +127,15 @@ class GeminiLiveSession(
 
     fun sendScreenFrame(bitmap: Bitmap) {
         if (closed || session == null) return
+        val jpeg = runCatching {
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 72, it) }.toByteArray()
+        }.getOrElse {
+            Log.w("BirdfallGemini", "Screen frame compression failed", it)
+            return
+        }
         scope.launch {
             try {
-                val output = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 72, output)
-                session?.sendVideoRealtime(InlineData(output.toByteArray(), "image/jpeg"))
+                session?.sendVideoRealtime(InlineData(jpeg, "image/jpeg"))
             } catch (error: Exception) {
                 Log.w("BirdfallGemini", "Screen frame send failed", error)
             }
