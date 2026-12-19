@@ -98,7 +98,7 @@ class GeminiLiveSession(
             }
             session = live
             onState(State.CONNECTED, null)
-            live.startAudioConversation(::handleFunctionCall)
+            live.startAudioConversation(::handleFunctionCall, enableInterruptions = true)
             onState(State.RUNNING, null)
         } catch (error: Exception) {
             Log.e("BirdfallGemini", "Gemini Live connection failed", error)
@@ -114,7 +114,7 @@ class GeminiLiveSession(
         }
         val args = JSONObject()
         call.args.forEach { (key, value) ->
-            runCatching { args.put(key, value.toString().trim('"')) }
+            runCatching { args.put(key, if (value is JsonPrimitive) value.content else value.toString()) }
         }
         val action = args.optString("action")
         val result = runCatching { phoneAction(action, args) }
