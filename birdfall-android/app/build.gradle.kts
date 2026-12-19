@@ -3,6 +3,7 @@ plugins { id("com.android.application"); id("com.google.gms.google-services") }
 android {
     namespace = "inc.fun.joyride"
     compileSdk = 37
+    buildFeatures { buildConfig = true }
     // F-Droid requires the APK signature block to omit Play dependency metadata.
     dependenciesInfo { includeInApk = false }
     // Package native libraries unchanged so builds match with or without the NDK.
@@ -55,6 +56,7 @@ dependencies {
     implementation("androidx.browser:browser:1.10.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
