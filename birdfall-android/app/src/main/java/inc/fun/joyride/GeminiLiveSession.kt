@@ -146,9 +146,18 @@ class GeminiLiveSession(
         closed = true
         val live = session
         session = null
-        runCatching { live?.stopAudioConversation() }
-        runCatching { live?.close() }
-        scope.cancel()
+        if (live == null) {
+            scope.cancel()
+        } else {
+            scope.launch {
+                try {
+                    runCatching { live.stopAudioConversation() }
+                    runCatching { live.close() }
+                } finally {
+                    scope.cancel()
+                }
+            }
+        }
         onState(State.CLOSED, null)
     }
 }
