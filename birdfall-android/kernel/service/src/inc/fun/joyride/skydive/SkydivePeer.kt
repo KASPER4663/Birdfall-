@@ -1,7 +1,19 @@
 package inc.`fun`.joyride.skydive
 
+import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
 import inc.`fun`.joyride.GeminiLiveSession
 import kotlinx.coroutines.CoroutineScope
@@ -9,32 +21,49 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * Provider adapter retained under the existing service-facing name so the
- * foreground/accessibility lifecycle stays stable while transport moves to Gemini.
- *
- * The first migration slice enables Gemini Live audio. Video-frame streaming and
- * native action tools are intentionally separate follow-up slices; no fake
- * screen-control capability is advertised by this audio-only adapter.
+ * Firebase Gemini Live peer. Captures one screen image per second and sends it
+ * alongside the live microphone conversation. UI actions are routed through the
+ * existing Android AccessibilityService, never through shell or arbitrary intents.
  */
 internal class SkydivePeer(
     private val owner: SkydiveForeground,
     private val task: String,
-    @Suppress("UNUSED_PARAMETER") permission: Intent,
-    @Suppress("UNUSED_PARAMETER") size: Pair<Int, Int>
+    private val permission: Intent,
+    private var size: Pair<Int, Int>
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = Handler(Looper.getMainLooper())
+    private val captureThread = HandlerThread("Birdfall-screen-capture").apply { start() }
+    private val captureHandler = Handler(captureThread.looper)
     @Volatile private var closed = false
+    @Volatile private var lastFrameAt = 0L
     private var live: GeminiLiveSession? = null
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
 
     fun start() {
         scope.launch {
             try {
-                val session = GeminiLiveSession(owner.applicationContext) { state, detail ->
+                val session = GeminiLiveSession(owner.applicationContext, ::performPhoneAction) { state, detail ->
                     Log.i("BirdfallGemini", "Live state=$state detail=${detail.orEmpty()}")
                 }
                 live = session
+                val manager = owner.getSystemService(MediaProjectionManager::class.java)
+                    ?: error("Screen capture service unavailable")
+                projection = manager.getMediaProjection(Activity.RESULT_OK, permission)
+                    ?: error("Screen capture permission expired")
+                projection?.registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        if (!closed) owner.end("Screen sharing stopped")
+                    }
+                }, main)
+                createDisplay()
                 session.connectAndStartAudio()
                 if (!closed) owner.connected(true)
             } catch (error: Exception) {
@@ -44,18 +73,140 @@ internal class SkydivePeer(
         }
     }
 
-    fun resize(@Suppress("UNUSED_PARAMETER") next: Pair<Int, Int>) {
-        // Audio-only migration slice. Video transport is implemented separately.
+    private fun createDisplay() {
+        val width = size.first.coerceAtLeast(2)
+        val height = size.second.coerceAtLeast(2)
+        val density = owner.resources.displayMetrics.densityDpi
+        val nextReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 3)
+        reader = nextReader
+        nextReader.setOnImageAvailableListener({ source ->
+            val image = runCatching { source.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            image.use {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastFrameAt < 950 || closed) return@use
+                lastFrameAt = now
+                val plane = it.planes.firstOrNull() ?: return@use
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val paddedWidth = rowStride / pixelStride
+                val raw = Bitmap.createBitmap(paddedWidth, it.height, Bitmap.Config.ARGB_8888)
+                raw.copyPixelsFromBuffer(plane.buffer)
+                val frame = if (paddedWidth != it.width)
+                    Bitmap.createBitmap(raw, 0, 0, it.width, it.height).also { raw.recycle() }
+                else raw
+                main.post {
+                    if (closed) { frame.recycle(); return@post }
+                    owner.observe()
+                    val epoch = owner.generation
+                    if (epoch >= 0 && owner.frame(epoch, now, frame.width, frame.height)) {
+                        live?.sendScreenFrame(frame)
+                    }
+                    frame.recycle()
+                }
+            }
+        }, captureHandler)
+        display = projection?.createVirtualDisplay(
+            "Birdfall screen",
+            width, height, density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            nextReader.surface, null, captureHandler
+        ) ?: error("Could not create screen capture display")
+    }
+
+    private fun performPhoneAction(action: String, args: JSONObject): JSONObject {
+        if (closed) return JSONObject().put("success", false).put("message", "Session is closed")
+        val latch = CountDownLatch(1)
+        var result = JSONObject().put("success", false).put("message", "Action timed out")
+        main.post {
+            try {
+                owner.observe()
+                val epoch = owner.generation
+                if (epoch < 0) {
+                    result = JSONObject().put("success", false).put("message", "No safe app window is available")
+                    latch.countDown()
+                    return@post
+                }
+                val params = JSONObject().put("input_window", epoch)
+                val method = when (action) {
+                    "tap" -> {
+                        params.put("x", args.optInt("x", -1)).put("y", args.optInt("y", -1))
+                        "click"
+                    }
+                    "swipe" -> {
+                        params.put("x", args.optInt("x", -1)).put("y", args.optInt("y", -1))
+                            .put("to_x", args.optInt("x2", -1)).put("to_y", args.optInt("y2", -1))
+                        "drag"
+                    }
+                    "scroll" -> {
+                        val x = args.optInt("x", size.first / 2)
+                        val y = args.optInt("y", size.second / 2)
+                        val delta = (size.second * 0.28).toInt()
+                        val direction = args.optString("direction", "down")
+                        val toY = if (direction == "up") (y - delta).coerceAtLeast(0)
+                            else (y + delta).coerceAtMost(size.second - 1)
+                        params.put("x", x).put("y", y).put("to_x", x).put("to_y", toY)
+                        "drag"
+                    }
+                    "type_text" -> {
+                        params.put("text", args.optString("text"))
+                        "type_text"
+                    }
+                    "press_key" -> {
+                        params.put("key", args.optString("key"))
+                        "press_key"
+                    }
+                    else -> {
+                        result = JSONObject().put("success", false).put("message", "Unsupported action")
+                        latch.countDown()
+                        return@post
+                    }
+                }
+                owner.dispatch(method, params) { ok ->
+                    result = JSONObject().put("success", ok)
+                        .put("message", if (ok) "Action completed" else "Android rejected the action")
+                    latch.countDown()
+                }
+            } catch (error: Exception) {
+                result = JSONObject().put("success", false).put("message", "Action failed safely")
+                latch.countDown()
+            }
+        }
+        latch.await(6, TimeUnit.SECONDS)
+        return result
+    }
+
+    fun resize(next: Pair<Int, Int>) {
+        size = next
+        main.post {
+            if (closed) return@post
+            display?.release()
+            display = null
+            reader?.close()
+            reader = null
+            runCatching { createDisplay() }.onFailure {
+                Log.e("BirdfallGemini", "Could not resize screen stream", it)
+                owner.end("Screen sharing could not resize")
+            }
+        }
     }
 
     fun interrupt() {
-        // Live API barge-in is handled by server VAD in the configured session.
+        // Gemini Live's voice activity detection handles conversational barge-in.
     }
 
     override fun close() {
         closed = true
         runCatching { live?.close() }
         live = null
+        main.post {
+            runCatching { display?.release() }
+            display = null
+            runCatching { reader?.close() }
+            reader = null
+            runCatching { projection?.stop() }
+            projection = null
+            captureThread.quitSafely()
+        }
         scope.cancel()
     }
 }
