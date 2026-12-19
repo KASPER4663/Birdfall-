@@ -10,6 +10,9 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionDeclaration
 import com.google.firebase.ai.type.FunctionResponsePart
+import com.google.firebase.ai.type.AudioTranscriptionConfig
+import com.google.firebase.ai.type.ActivityDetectionConfig
+import com.google.firebase.ai.type.RealtimeInputConfig
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.InlineData
 import com.google.firebase.ai.type.LiveSession
@@ -98,6 +101,19 @@ class GeminiLiveSession(
             generationConfig = liveGenerationConfig {
                 responseModality = ResponseModality.AUDIO
                 speechConfig = SpeechConfig(voice = Voice("FENRIR"))
+                inputAudioTranscription = AudioTranscriptionConfig()
+                outputAudioTranscription = AudioTranscriptionConfig()
+                // Give natural pauses room so one thought is less likely to be split
+                // into several premature turns. Keep interruption enabled.
+                realtimeInputConfig = realtimeInputConfig {
+                    automaticActivityDetection = ActivityDetectionConfig.builder()
+                        .setStartSensitivity(ActivityDetectionConfig.Sensitivity.LOW)
+                        .setEndSensitivity(ActivityDetectionConfig.Sensitivity.LOW)
+                        .setPrefixPaddingMs(40)
+                        .setSilenceDurationMs(700)
+                        .build()
+                    activityHandling = RealtimeInputConfig.ActivityHandling.INTERRUPT
+                }
             },
             systemInstruction = instruction,
             tools = listOf(Tool.functionDeclarations(listOf(actionDeclaration)))
