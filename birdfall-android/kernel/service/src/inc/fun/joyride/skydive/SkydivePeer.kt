@@ -147,14 +147,16 @@ internal class SkydivePeer(
                 }
                 val captured = frame ?: return@setOnImageAvailableListener
                 frame = null
+                // ML Kit bitmap copying and recognition are deliberately kept off
+                // the UI thread so continuous screen analysis cannot freeze One UI.
+                analyzeFrameText(captured)
                 if (!main.post {
                     try {
                         if (closed || source !== reader) return@post
                         owner.observe()
                         val epoch = owner.generation
                         if (epoch >= 0 && owner.frame(epoch, SystemClock.elapsedRealtime(), captured.width, captured.height)) {
-                            publishScreenContext()
-                            analyzeFrameText(captured)
+                            scheduleScreenContextUpdate()
                             live?.sendScreenFrame(captured)
                         }
                     } catch (error: Throwable) {
@@ -175,6 +177,18 @@ internal class SkydivePeer(
             }
         }, captureHandler)
         return nextReader
+    }
+
+    private fun scheduleScreenContextUpdate() {
+        if (closed) return
+        val now = SystemClock.elapsedRealtime()
+        // Accessibility traversal is performed on Android's main thread.
+        // Limit it to one sample every 2.5 seconds instead of every video frame.
+        if (now - lastScreenContextAt < 2500L) return
+        lastScreenContextAt = now
+        scope.launch {
+            if (!closed) publishScreenContext()
+        }
     }
 
     private fun publishScreenContext() {
