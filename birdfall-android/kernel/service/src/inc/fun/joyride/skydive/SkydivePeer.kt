@@ -46,6 +46,10 @@ internal class SkydivePeer(
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    // Resize notifications can arrive before createVirtualDisplay() has returned,
+    // and Samsung may emit several resize callbacks for one rotation. Keep the
+    // newest request and apply it only after the display/reader pair is ready.
+    private var pendingResize: Pair<Int, Int>? = null
 
     fun start() {
         scope.launch {
@@ -92,6 +96,12 @@ internal class SkydivePeer(
             nextReader.close()
             reader = null
             error("Could not create screen capture display")
+        }
+        // A content-resize callback may have raced display creation. Apply only
+        // the latest dimensions now that both VirtualDisplay and ImageReader exist.
+        pendingResize?.also { requested ->
+            pendingResize = null
+            resize(requested)
         }
     }
 
@@ -214,25 +224,43 @@ internal class SkydivePeer(
     }
 
     fun resize(next: Pair<Int, Int>) {
-        size = next
+        // All size/display/reader mutations are serialized on the main thread.
+        // MediaProjection can report the same size repeatedly, especially during
+        // Samsung One UI transitions; resizing an already-resized/released display
+        // can throw IllegalStateException.
         main.post {
             if (closed) return@post
+            val width = next.first.coerceAtLeast(2)
+            val height = next.second.coerceAtLeast(2)
+            val normalized = width to height
+            if (normalized == size) return@post
+
+            val currentDisplay = display
+            val oldReader = reader
+            if (currentDisplay == null || oldReader == null) {
+                pendingResize = normalized
+                return@post
+            }
+
             var replacement: ImageReader? = null
             try {
-                val currentDisplay = display ?: error("Screen display is unavailable")
-                val oldReader = reader ?: error("Screen reader is unavailable")
-                val width = size.first.coerceAtLeast(2)
-                val height = size.second.coerceAtLeast(2)
                 val density = owner.resources.configuration.densityDpi.coerceAtLeast(1)
                 replacement = createReader(width, height)
+                // Re-check lifecycle immediately before touching platform objects.
+                if (closed || display !== currentDisplay || reader !== oldReader) {
+                    replacement.close()
+                    return@post
+                }
                 currentDisplay.resize(width, height, density)
                 currentDisplay.setSurface(replacement.surface)
                 reader = replacement
+                size = normalized
                 replacement = null
-                oldReader.close()
+                runCatching { oldReader.close() }
+                    .onFailure { Log.w("BirdfallGemini", "Old screen reader cleanup failed", it) }
             } catch (error: Throwable) {
-                replacement?.close()
-                Log.e("BirdfallGemini", "Could not resize screen stream", error)
+                replacement?.let { runCatching { it.close() } }
+                Log.e("BirdfallGemini", "Could not resize screen stream to ${width}x${height}", error)
                 if (!closed) owner.end("Screen sharing could not resize: ${error.javaClass.simpleName}")
             }
         }
