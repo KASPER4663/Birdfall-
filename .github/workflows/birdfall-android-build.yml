@@ -26,6 +26,16 @@ jobs:
           java-version: "17"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+      - name: Restore persistent Birdfall signing key
+        env:
+          BIRDFALL_KEYSTORE_BASE64: ${{ secrets.BIRDFALL_KEYSTORE_BASE64 }}
+          SKYDROID_PASSWORD: ${{ secrets.BIRDFALL_KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$BIRDFALL_KEYSTORE_BASE64" || { echo "Missing BIRDFALL_KEYSTORE_BASE64 repository secret"; exit 1; }
+          test -n "$SKYDROID_PASSWORD" || { echo "Missing BIRDFALL_KEYSTORE_PASSWORD repository secret"; exit 1; }
+          echo "$BIRDFALL_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/birdfall-signing.jks"
+          echo "SKYDROID_STORE=$RUNNER_TEMP/birdfall-signing.jks" >> "$GITHUB_ENV"
+          echo "SKYDROID_PASSWORD=$SKYDROID_PASSWORD" >> "$GITHUB_ENV"
       - name: Build debug APK and run unit tests
         working-directory: birdfall-android
         run: timeout 25m ./gradlew --no-daemon --console=plain --stacktrace assembleDebug testDebugUnitTest
