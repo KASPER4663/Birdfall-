@@ -11,6 +11,8 @@ import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionDeclaration
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.AudioTranscriptionConfig
+import com.google.firebase.ai.type.ActivityDetectionConfig
+import com.google.firebase.ai.type.RealtimeInputConfig
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.InlineData
 import com.google.firebase.ai.type.LiveSession
@@ -22,6 +24,7 @@ import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.liveGenerationConfig
+import com.google.firebase.ai.type.realtimeInputConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -114,6 +117,17 @@ class GeminiLiveSession(
                 speechConfig = SpeechConfig(voice = Voice("FENRIR"))
                 inputAudioTranscription = AudioTranscriptionConfig()
                 outputAudioTranscription = AudioTranscriptionConfig()
+                // Give natural pauses room so the server does not split one thought
+                // into several turns. Prefix padding helps retain the first syllable.
+                realtimeInputConfig = realtimeInputConfig {
+                    automaticActivityDetection = ActivityDetectionConfig.builder()
+                        .setStartSensitivity(ActivityDetectionConfig.Sensitivity.LOW)
+                        .setEndSensitivity(ActivityDetectionConfig.Sensitivity.LOW)
+                        .setPrefixPaddingMs(40)
+                        .setSilenceDurationMs(700)
+                        .build()
+                    activityHandling = RealtimeInputConfig.ActivityHandling.INTERRUPT
+                }
             },
             systemInstruction = instruction,
             tools = listOf(Tool.functionDeclarations(listOf(actionDeclaration, screenMapDeclaration)))
