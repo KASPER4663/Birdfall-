@@ -190,6 +190,11 @@ internal class SkydivePeer(
                         params.put("x", args.optInt("x", -1)).put("y", args.optInt("y", -1))
                         "click"
                     }
+                    "tap_element" -> {
+                        params.put("label", args.optString("label"))
+                            .put("resource_id", args.optString("resource_id"))
+                        "tap_element"
+                    }
                     "swipe" -> {
                         params.put("x", args.optInt("x", -1)).put("y", args.optInt("y", -1))
                             .put("to_x", args.optInt("x2", -1)).put("to_y", args.optInt("y2", -1))
