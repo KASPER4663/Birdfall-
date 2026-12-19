@@ -81,6 +81,63 @@ class SkydiveWindows : AccessibilityService() {
         }
     }
 
+    /**
+     * Builds a bounded, privacy-filtered map of the currently focused app's visible UI.
+     * Editable fields are deliberately omitted so typed text, passwords and codes are
+     * never sent to the model as screen metadata.
+     */
+    fun screenMap(): org.json.JSONObject {
+        val result = org.json.JSONObject()
+        val all = windows
+        val focused = all.firstOrNull { it.isFocused } ?: return result.put("available", false)
+        if (focused.displayId != 0) return result.put("available", false)
+        val root = focused.root ?: return result.put("available", false)
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg.isBlank() || pkg == packageName ||
+            !navigationAllowed(focused.type, pkg, root)) return result.put("available", false)
+
+        val elements = org.json.JSONArray()
+        val pending = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        pending.add(root to 0)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < 240) {
+            val (node, depth) = pending.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+
+            val editable = node.isEditable || node.isPassword ||
+                SkydiveEditor.sensitive(node.inputType)
+            if (!editable) {
+                val label = (node.contentDescription?.toString()
+                    ?: node.text?.toString()).orEmpty().trim().take(120)
+                val bounds = android.graphics.Rect()
+                node.getBoundsInScreen(bounds)
+                val onScreen = bounds.width() > 0 && bounds.height() > 0
+                if (onScreen && (label.isNotBlank() || node.isClickable || node.isCheckable)) {
+                    elements.put(org.json.JSONObject()
+                        .put("label", label)
+                        .put("resource_id", node.viewIdResourceName.orEmpty().take(160))
+                        .put("class", node.className?.toString()?.take(100).orEmpty())
+                        .put("left", bounds.left).put("top", bounds.top)
+                        .put("right", bounds.right).put("bottom", bounds.bottom)
+                        .put("clickable", node.isClickable)
+                        .put("checkable", node.isCheckable)
+                        .put("enabled", node.isEnabled))
+                }
+            }
+            if (depth < 16) {
+                for (index in 0 until minOf(node.childCount, 40)) {
+                    node.getChild(index)?.let { pending.addLast(it to depth + 1) }
+                }
+            }
+        }
+        return result.put("available", true)
+            .put("package", pkg)
+            .put("window_id", focused.id)
+            .put("elements", elements)
+            .put("truncated", pending.isNotEmpty() || visited >= 240)
+    }
+
     data class Target(val id: Int, val app: String, val keyboard: Int?, val editor: AccessibilityNodeInfo?,
                       val input: Binding? = null)
     fun target(): Target? {
