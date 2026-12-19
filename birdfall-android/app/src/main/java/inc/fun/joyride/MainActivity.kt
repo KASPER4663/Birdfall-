@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
                     if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
                 else view.show(title,
                     signInError ?: getString(R.string.sharing_notice),
-                    if (login.signedIn) "Continue" else "Sign in with ChatGPT")
+                    "Continue")
             } else {
                 val title = "I can use any app you ask me to"
                 val controls = getString(R.string.controls_name)
@@ -470,7 +470,7 @@ class MainActivity : ComponentActivity() {
         private const val MICROPHONE = 1
         private const val SCREEN = 2
         private val visible = MutableStateFlow<MainActivity?>(null)
-        private val loginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("ChatGPT sign-in"))
+        private val loginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("Birdfall setup"))
         private const val RETURN_TIMEOUT_MS = 180_000L
         private suspend fun awaitActivity() = withTimeout(RETURN_TIMEOUT_MS) { visible.filterNotNull().first() }
 
