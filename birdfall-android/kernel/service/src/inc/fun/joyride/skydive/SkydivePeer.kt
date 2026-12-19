@@ -80,28 +80,51 @@ internal class SkydivePeer(
         val nextReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 3)
         reader = nextReader
         nextReader.setOnImageAvailableListener({ source ->
-            val image = runCatching { source.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-            image.use {
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastFrameAt < 950 || closed) return@use
-                lastFrameAt = now
-                val plane = it.planes.firstOrNull() ?: return@use
-                val pixelStride = plane.pixelStride
-                val rowStride = plane.rowStride
-                val paddedWidth = rowStride / pixelStride
-                val raw = Bitmap.createBitmap(paddedWidth, it.height, Bitmap.Config.ARGB_8888)
-                raw.copyPixelsFromBuffer(plane.buffer)
-                val frame = if (paddedWidth != it.width)
-                    Bitmap.createBitmap(raw, 0, 0, it.width, it.height).also { raw.recycle() }
-                else raw
-                main.post {
-                    if (closed) { frame.recycle(); return@post }
-                    owner.observe()
-                    val epoch = owner.generation
-                    if (epoch >= 0 && owner.frame(epoch, now, frame.width, frame.height)) {
-                        live?.sendScreenFrame(frame)
+            var frame: Bitmap? = null
+            try {
+                val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                image.use {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastFrameAt < 950 || closed) return@use
+                    lastFrameAt = now
+                    val plane = it.planes.firstOrNull() ?: return@use
+                    val pixelStride = plane.pixelStride
+                    val rowStride = plane.rowStride
+                    if (pixelStride <= 0 || rowStride <= 0) error("Invalid screen frame layout")
+                    val paddedWidth = rowStride / pixelStride
+                    if (paddedWidth < it.width) error("Screen frame stride is smaller than its width")
+                    val raw = Bitmap.createBitmap(paddedWidth, it.height, Bitmap.Config.ARGB_8888)
+                    try {
+                        raw.copyPixelsFromBuffer(plane.buffer)
+                        frame = if (paddedWidth != it.width)
+                            Bitmap.createBitmap(raw, 0, 0, it.width, it.height)
+                        else raw
+                    } finally {
+                        if (frame !== raw) raw.recycle()
                     }
-                    frame.recycle()
+                }
+                val captured = frame ?: return@setOnImageAvailableListener
+                frame = null
+                main.post {
+                    try {
+                        if (closed) return@post
+                        owner.observe()
+                        val epoch = owner.generation
+                        if (epoch >= 0 && owner.frame(epoch, SystemClock.elapsedRealtime(), captured.width, captured.height)) {
+                            live?.sendScreenFrame(captured)
+                        }
+                    } catch (error: Throwable) {
+                        Log.e("BirdfallGemini", "Screen frame delivery failed", error)
+                        if (!closed) owner.end("Screen capture failed: ${error.javaClass.simpleName}")
+                    } finally {
+                        if (!captured.isRecycled) captured.recycle()
+                    }
+                }
+            } catch (error: Throwable) {
+                Log.e("BirdfallGemini", "Screen frame capture failed", error)
+                frame?.let { if (!it.isRecycled) it.recycle() }
+                if (!closed) main.post {
+                    if (!closed) owner.end("Screen capture failed: ${error.javaClass.simpleName}")
                 }
             }
         }, captureHandler)
