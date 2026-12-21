@@ -24,7 +24,7 @@ jobs:
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           sudo install /tmp/gitleaks /usr/local/bin/gitleaks
       - name: Scan repository and Git history
-        run: gitleaks git . --config .gitleaks.toml --redact --verbose
+        run: gitleaks git . --config .gitleaks.toml --log-opts=--all --redact --verbose
       - name: Scan retained original source archive
         run: |
           mkdir -p /tmp/birdfall-original
