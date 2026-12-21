@@ -1,0 +1,7 @@
+title = "Birdfall secret scanning"
+
+[allowlist]
+description = "Firebase Android client configuration is intentionally public client configuration; the key must be restricted in Google Cloud and protected by Firebase App Check."
+paths = [
+  '''birdfall-android/app/google-services\.json$''',
+]
