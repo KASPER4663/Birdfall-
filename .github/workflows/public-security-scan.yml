@@ -1,0 +1,32 @@
+name: Public source security scan
+
+on:
+  push:
+    branches: [birdfall-gemini]
+  pull_request:
+    branches: [birdfall-gemini]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Gitleaks
+        run: |
+          VERSION=8.24.2
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+      - name: Scan repository and Git history
+        run: gitleaks git . --config .gitleaks.toml --redact --verbose
+      - name: Scan retained original source archive
+        run: |
+          mkdir -p /tmp/birdfall-original
+          unzip -q Birdfall-branded-source.zip -d /tmp/birdfall-original
+          gitleaks dir /tmp/birdfall-original --redact --verbose
