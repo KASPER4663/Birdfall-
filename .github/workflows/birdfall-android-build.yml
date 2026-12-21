@@ -60,7 +60,11 @@ jobs:
           test -s "$APK"
           mkdir -p release-assets
           cp "$APK" "release-assets/Birdfall-v${VERSION_NAME}-build${GITHUB_RUN_NUMBER}.apk"
-          zip -qr "release-assets/Birdfall-source-build${GITHUB_RUN_NUMBER}.zip" birdfall-android backend docs Birdfall-branded-source.zip
+          zip -qr "release-assets/Birdfall-source-build${GITHUB_RUN_NUMBER}.zip" birdfall-android backend docs Birdfall-branded-source.zip \
+            -x "birdfall-android/app/google-services.json" \
+               "birdfall-android/local.properties" \
+               "birdfall-android/.env" "birdfall-android/.env.*" \
+               "*.jks" "*.keystore" "*.p12" "*.pfx"
           zip -qr "release-assets/Birdfall-documents-build${GITHUB_RUN_NUMBER}.zip" docs backend/README.md backend/openai-compat/README.md .github/workflows/birdfall-android-build.yml
           cat > release-assets/BUILD-INFO.txt <<EOF
           Birdfall build: ${GITHUB_RUN_NUMBER}
