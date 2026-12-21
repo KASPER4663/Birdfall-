@@ -12,3 +12,14 @@ local.properties
 .DS_Store
 
 /dist/
+
+# Local Firebase configuration and developer secrets
+google-services.json
+local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
